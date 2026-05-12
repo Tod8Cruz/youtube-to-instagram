@@ -1,0 +1,11 @@
+output/
+*.mp4
+*.mkv
+*.webm
+*.vtt
+__pycache__/
+*.pyc
+.DS_Store
+
+# Claude Code local-only state (per-user settings, not skill content)
+.claude/settings.local.json

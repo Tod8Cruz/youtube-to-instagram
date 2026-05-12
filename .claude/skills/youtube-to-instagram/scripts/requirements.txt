@@ -1,0 +1,5 @@
+# Python dependencies for the youtube-to-instagram skill.
+# yt-dlp and ffmpeg are external CLI tools — install separately:
+#   macOS:  brew install yt-dlp ffmpeg
+#   Linux:  pipx install yt-dlp  &&  apt install ffmpeg
+Pillow>=10.0
