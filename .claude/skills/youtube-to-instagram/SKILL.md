@@ -77,31 +77,48 @@ If fuzzy matching fails (best score below threshold), the script exits non-zero 
 ```
 python3 .claude/skills/youtube-to-instagram/scripts/render_card.py \
   --frame output/the-slug/frames/frame_02.jpg \
-  --quote "Mission statement is not the mission." \
+  --quote    "Mission statement is not the mission." \
+  --quote-ko "미션 스테이트먼트는 미션이 아니다." \
   --attribution "Channel Name · Talk Title" \
   --output output/the-slug/card_1.png
 ```
 
 What it does:
 1. Center-crops the frame to square, resizes to 1080×1080.
-2. Applies a dark gradient on the bottom ~45% of the canvas for legibility.
-3. Renders the quote in a serif/sans serif treatment, auto-wrapped and auto-sized so it always fits.
-4. Adds a small attribution line beneath the quote.
-5. Saves a PNG.
+2. Applies a dark gradient over the lower half for legibility.
+3. Renders the **primary quote** (bold, white) auto-wrapped and auto-sized.
+4. If `--quote-ko` is provided, renders the **Korean translation** below it in a smaller,
+   lighter-weight, slightly muted color — so the original quote stays visually primary
+   while Korean readers get the meaning at a glance.
+5. Adds a small attribution line at the bottom (keep this in **English** — channel and
+   video title as they originally appear).
+6. Saves a PNG.
 
-Pass `--quote-only` to skip the frame (solid background quote card — useful when no frame looks good).
+Pass `--quote-only` to skip the frame (solid background card, useful when no frame looks good).
+
+**Always pass `--quote-ko` when the primary quote is in English.** That's the whole point
+of the card for a Korean-speaking audience — they want the original quote *and* the
+translation on the image itself, not just in the caption. Only omit it if the source quote
+is already in Korean, or the user explicitly asks for an English-only card.
 
 ## Workflow you follow each time
 
 1. **Parse the request.** Pull out the YouTube URL, start marker, end marker. State your understanding in one sentence.
 2. **Run `extract_clip.py`** with the user's start/end. Capture the JSON output. If matching fails, surface the candidates back to the user and ask which to use.
 3. **Read the `subtitle_text_en`** (and `subtitle_text_ko` if present). Decide:
-   - One tight English quote (1–2 sentences max, ideally the most striking line) for the card overlay.
-   - A 2–4 sentence Korean summary of what the segment actually argues. Be faithful, not promotional.
+   - One tight English quote per card (1–2 sentences max, ideally the most striking line).
+   - A **draft Korean translation of that exact quote** — short, natural, faithful (not literal-word-for-word). This will go on the card itself.
+   - A 2–4 sentence Korean summary of what the segment actually argues, for `caption.md`. Be faithful, not promotional.
 4. **Pick the best frame** from `frames[]` — usually the middle one, but if a particular frame is clearly off (slide transition, black frame), prefer another. If unsure, render the middle frame; the user can ask for another.
-5. **Run `render_card.py`** to produce the PNG card.
-6. **Write `caption.md`** to `<output_dir>/caption.md` using the template below.
-7. **Report back** with paths to the PNG(s) and `caption.md`, plus the share URL.
+5. **Confirm Korean translations with the user before rendering.** Translation is a taste call — the user's voice matters. Use a single `AskUserQuestion` call with one question per card (up to 4 cards per call). For each question, show **both** the English quote and your proposed Korean translation in the question text, so the user can see them side-by-side. Offer these two options:
+   1. *"이 번역 그대로 사용"* (Use as-is)
+   2. *"한글 번역 빼고 영문만"* (Skip Korean for this card)
+
+   Make it clear in the question text that **the user can pick "Other" to type their own preferred Korean translation directly** — that's the whole point of this step. Use whatever the user picks (the option, the custom text, or the skip). If they refine multiple cards' translations, apply each one to its card.
+
+6. **Run `render_card.py`** with `--quote` (English) + `--quote-ko` (the confirmed Korean, or omit if user chose skip) + `--attribution` (channel · title, English) to produce each PNG.
+7. **Write `caption.md`** to `<output_dir>/caption.md` using the template below. The on-card Korean is a tight translation of the quote; the `caption.md` Korean is a *summary* of the segment's argument — they're different content, don't just paste one into the other.
+8. **Report back** with paths to the PNG(s) and `caption.md`, plus the share URL.
 
 ## `caption.md` template
 
