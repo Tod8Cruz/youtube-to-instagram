@@ -114,20 +114,52 @@ def fit_quote(
     return font, wrap_to_width(quote, font, max_width, draw)
 
 
-def draw_gradient_overlay(img: Image.Image, top_alpha: int = 0, bot_alpha: int = 220) -> Image.Image:
-    """Composite a black bottom-to-top gradient onto the image (for legibility)."""
-    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-    h = img.size[1]
-    # Gradient spans the bottom 60% of the image
-    grad_start = int(h * 0.40)
-    span = h - grad_start
-    for y in range(grad_start, h):
-        t = (y - grad_start) / span
-        a = int(top_alpha + (bot_alpha - top_alpha) * (t ** 1.3))
-        draw.line([(0, y), (img.size[0], y)], fill=(0, 0, 0, a))
-    base = img.convert("RGBA")
-    return Image.alpha_composite(base, overlay)
+# YouTube-caption-style background: a translucent box sits *directly behind each
+# text line only* (sized to that line's width), instead of darkening the whole
+# lower half of the image. This keeps the underlying frame visible.
+CAPTION_BG = (0, 0, 0, 170)
+
+
+def _line_geoms(
+    draw: ImageDraw.ImageDraw,
+    lines: list[str],
+    font: ImageFont.FreeTypeFont,
+    top_y: int,
+) -> list[tuple[str, float, int]]:
+    """Return (line, x, y) for each centered line starting at top_y."""
+    lh = line_height(font)
+    geoms: list[tuple[str, float, int]] = []
+    for i, line in enumerate(lines):
+        w = draw.textlength(line, font=font)
+        x = (CANVAS - w) / 2
+        y = top_y + i * lh
+        geoms.append((line, x, y))
+    return geoms
+
+
+def _draw_caption_boxes(
+    box_draw: ImageDraw.ImageDraw,
+    measure_draw: ImageDraw.ImageDraw,
+    lines: list[str],
+    font: ImageFont.FreeTypeFont,
+    top_y: int,
+    fill: tuple[int, int, int, int] = CAPTION_BG,
+    pad_x: int = 24,
+    pad_y: int = 10,
+    radius: int = 14,
+) -> None:
+    """Paint a per-line rounded background box hugging each line's text (YouTube-style)."""
+    ascent, descent = font.getmetrics()
+    glyph_h = ascent + descent
+    for line, x, y in _line_geoms(measure_draw, lines, font, top_y):
+        if not line.strip():
+            continue
+        w = measure_draw.textlength(line, font=font)
+        box_draw.rounded_rectangle(
+            (x - pad_x, y - pad_y, x + w + pad_x, y + glyph_h + pad_y),
+            radius=radius,
+            fill=fill,
+        )
 
 
 def _draw_block(
@@ -136,15 +168,17 @@ def _draw_block(
     font: ImageFont.FreeTypeFont,
     top_y: int,
     fill: tuple[int, int, int, int],
-    shadow_alpha: int = 180,
+    shadow_alpha: int = 0,
 ) -> int:
-    """Draw a centered, line-wrapped text block starting at `top_y`. Returns next free y."""
+    """Draw a centered, line-wrapped text block starting at `top_y`. Returns next free y.
+
+    With per-line caption boxes behind the text, a drop shadow is unnecessary, so
+    shadow_alpha defaults to 0 (off). Pass a positive value to re-enable it.
+    """
     lh = line_height(font)
-    for i, line in enumerate(lines):
-        w = draw.textlength(line, font=font)
-        x = (CANVAS - w) / 2
-        y = top_y + i * lh
-        draw.text((x + 2, y + 2), line, font=font, fill=(0, 0, 0, shadow_alpha))
+    for line, x, y in _line_geoms(draw, lines, font, top_y):
+        if shadow_alpha > 0:
+            draw.text((x + 2, y + 2), line, font=font, fill=(0, 0, 0, shadow_alpha))
         draw.text((x, y), line, font=font, fill=fill)
     return top_y + lh * len(lines)
 
@@ -158,14 +192,17 @@ def render_card(
     quote_only: bool,
 ) -> None:
     if quote_only or frame_path is None:
+        # Solid-background card: text reads fine on the dark fill, no caption boxes.
         canvas = Image.new("RGB", (CANVAS, CANVAS), color=(18, 18, 22)).convert("RGBA")
+        use_boxes = False
     else:
         if not frame_path.exists():
             raise SystemExit(f"frame not found: {frame_path}")
         frame = Image.open(frame_path).convert("RGB")
-        squared = square_crop_resize(frame, CANVAS)
-        # Slightly stronger/taller gradient since we now have a 2-line text stack.
-        canvas = draw_gradient_overlay(squared, top_alpha=24, bot_alpha=240)
+        # Keep the frame fully visible — legibility comes from per-line caption
+        # boxes drawn directly behind the text, not a half-image gradient.
+        canvas = square_crop_resize(frame, CANVAS).convert("RGBA")
+        use_boxes = True
 
     draw = ImageDraw.Draw(canvas)
 
@@ -228,14 +265,30 @@ def render_card(
         quote_top = cursor_bottom - quote_height
         ko_top = None
 
+    # Pass 1 — paint translucent caption boxes behind each line on a separate
+    # RGBA layer, then composite so the alpha actually blends with the frame.
+    if use_boxes:
+        box_overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        box_draw = ImageDraw.Draw(box_overlay)
+        _draw_caption_boxes(box_draw, draw, quote_lines, quote_font, quote_top)
+        if ko_top is not None and ko_font is not None:
+            _draw_caption_boxes(box_draw, draw, ko_lines, ko_font, ko_top)
+        if attr_line and attr_font is not None:
+            _draw_caption_boxes(
+                box_draw, draw, [attr_line], attr_font, attr_top,
+                pad_x=18, pad_y=7, radius=10,
+            )
+        canvas = Image.alpha_composite(canvas, box_overlay)
+        draw = ImageDraw.Draw(canvas)
+
+    # Pass 2 — draw the text on top of the boxes.
     _draw_block(draw, quote_lines, quote_font, quote_top, fill=(255, 255, 255, 255))
     if ko_top is not None and ko_font is not None:
-        _draw_block(draw, ko_lines, ko_font, ko_top, fill=(225, 225, 232, 255), shadow_alpha=150)
+        _draw_block(draw, ko_lines, ko_font, ko_top, fill=(228, 228, 235, 255))
     if attr_line and attr_font is not None:
         w = draw.textlength(attr_line, font=attr_font)
         x = (CANVAS - w) / 2
-        draw.text((x + 1, attr_top + 1), attr_line, font=attr_font, fill=(0, 0, 0, 160))
-        draw.text((x, attr_top), attr_line, font=attr_font, fill=(210, 210, 218, 255))
+        draw.text((x, attr_top), attr_line, font=attr_font, fill=(214, 214, 222, 255))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(output_path, format="PNG", optimize=True)

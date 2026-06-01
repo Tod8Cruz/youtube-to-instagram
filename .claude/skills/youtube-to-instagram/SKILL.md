@@ -105,11 +105,14 @@ is already in Korean, or the user explicitly asks for an English-only card.
 
 1. **Parse the request.** Pull out the YouTube URL, start marker, end marker. State your understanding in one sentence.
 2. **Run `extract_clip.py`** with the user's start/end. Capture the JSON output. If matching fails, surface the candidates back to the user and ask which to use.
-3. **Read the `subtitle_text_en`** (and `subtitle_text_ko` if present). Decide:
-   - One tight English quote per card (1–2 sentences max, ideally the most striking line).
-   - A **draft Korean translation of that exact quote** — short, natural, faithful (not literal-word-for-word). This will go on the card itself.
-   - A 2–4 sentence Korean summary of what the segment actually argues, for `caption.md`. Be faithful, not promotional.
-4. **Pick the best frame** from `frames[]` — usually the middle one, but if a particular frame is clearly off (slide transition, black frame), prefer another. If unsure, render the middle frame; the user can ask for another.
+3. **Read the `subtitle_text_en`** (and `subtitle_text_ko` if present), then **split the segment into beats**. A *beat* is one distinct claim or conversational turn. The number of cards is driven by **how many distinct beats the segment contains — not by its duration.** A dense 30-second exchange can hold three separate ideas; a rambling three-minute one might hold only one.
+   - When the user marked **both a start and an end**, treat the whole span as content to represent: identify each beat from start to end, and produce **one card per beat** (typically 2–4). Only collapse to a single card if the entire span is genuinely one idea.
+   - **Invariant — the end marker must be represented.** The user's end marker (or the idea it points to) **must appear on the last card.** If your final card's quote doesn't reach the end of the user's selected span, you've dropped content they explicitly asked for — add a card. The start/end markers are a *signal of the arc to capture*, not merely a span-finding device.
+   - For **each beat**, decide:
+     - One tight English quote (1–2 sentences max, ideally the most striking line of that beat).
+     - A **draft Korean translation of that exact quote** — short, natural, faithful (not literal-word-for-word). This goes on the card itself.
+   - A 2–4 sentence Korean summary of what the **whole segment** argues (covering all beats, including the end), for `caption.md`. Be faithful, not promotional.
+4. **Pick a frame for each card** from `frames[]`. For a single card, usually the middle one; for a multi-card carousel, assign frames in time order so each card pairs with a frame from roughly its own part of the segment (card_1 → earlier frame, last card → later frame). Skip any frame that's clearly off (slide transition, black frame). If `frame-count` was lower than the number of cards, reuse the closest frame; the user can ask for another.
 5. **Confirm Korean translations with the user before rendering.** Translation is a taste call — the user's voice matters. Use a single `AskUserQuestion` call with one question per card (up to 4 cards per call). For each question, show **both** the English quote and your proposed Korean translation in the question text, so the user can see them side-by-side. Offer these two options:
    1. *"이 번역 그대로 사용"* (Use as-is)
    2. *"한글 번역 빼고 영문만"* (Skip Korean for this card)
@@ -151,9 +154,9 @@ The share URL must use the start-of-segment seconds, like `https://youtu.be/<vid
 
 - **Auto-generated captions only.** The script falls back to ASR subs. Quality is lower — when you write the Korean summary, sanity-check against context; don't echo obvious ASR errors (mis-spelled proper nouns, missing punctuation) verbatim into the quote.
 - **No subtitles at all.** Script exits non-zero with a clear error. Tell the user: only timestamp-based ranges are possible — ask them to provide `--start-time` / `--end-time`.
-- **Long quote.** If the user's start marker is a long phrase, your final card quote should still be short. Pick the punchiest sub-phrase. The marker is just for *finding* the segment, not for *being* the overlay text.
+- **Long quote.** If the user's start marker is a long phrase, the quote on any *single* card should still be short — pick the punchiest sub-phrase for that beat. The marker is for *finding* the segment, not for *being* the overlay text. Note this trims an individual card's text; it does **not** justify dropping later beats — those become their own cards (see Multiple cards).
 - **Marker matches the wrong place.** If the matched cue looks far from what the user described, ask before proceeding rather than burning a video download.
-- **Multiple cards.** If the segment is long (>2 min) or the user explicitly asks for a carousel, render 2–3 cards from different frames with different quotes pulled from across the segment. Number them `card_1.png`, `card_2.png`, etc.
+- **Multiple cards (default for start+end spans).** The card count is decided by **beats, not duration** — see workflow step 3. When the user marked both a start and an end, default to one card per distinct beat (typically 2–4), each with its own quote and frame, numbered `card_1.png`, `card_2.png`, etc. **Do not collapse a multi-beat span into a single opening-line card** — that silently drops the user's end marker, which is the exact failure this rule exists to prevent. Single card only when the whole span is genuinely one idea. There is no 2-minute threshold; a short, dense exchange still gets multiple cards if it holds multiple ideas.
 
 ## Why the two-script split
 
